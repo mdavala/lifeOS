@@ -1,490 +1,227 @@
 import requests
 import sys
-import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
-class LifeOSAPITester:
+class MeetingsAPITester:
     def __init__(self, base_url="https://life-os-20.preview.emergentagent.com"):
         self.base_url = base_url
         self.tests_run = 0
         self.tests_passed = 0
-        self.errors = []
+        self.test_results = []
+        self.created_meeting_id = None
 
-    def run_test(self, name, method, endpoint, expected_status, data=None, description=""):
+    def run_test(self, name, method, endpoint, expected_status, data=None, timeout=10):
         """Run a single API test"""
-        url = f"{self.base_url}/{endpoint}"
+        url = f"{self.base_url}/api/{endpoint}"
         headers = {'Content-Type': 'application/json'}
 
         self.tests_run += 1
         print(f"\n🔍 Testing {name}...")
-        if description:
-            print(f"   {description}")
+        print(f"   URL: {url}")
         
         try:
             if method == 'GET':
-                response = requests.get(url, headers=headers, timeout=30)
+                response = requests.get(url, headers=headers, timeout=timeout)
             elif method == 'POST':
-                response = requests.post(url, json=data, headers=headers, timeout=30)
+                response = requests.post(url, json=data, headers=headers, timeout=timeout)
             elif method == 'PUT':
-                response = requests.put(url, json=data, headers=headers, timeout=30)
+                response = requests.put(url, json=data, headers=headers, timeout=timeout)
             elif method == 'DELETE':
-                response = requests.delete(url, headers=headers, timeout=30)
+                response = requests.delete(url, headers=headers, timeout=timeout)
 
             success = response.status_code == expected_status
+            response_data = {}
+            
+            try:
+                response_data = response.json() if response.content else {}
+            except:
+                response_data = {"raw_text": response.text[:200]}
+
             if success:
                 self.tests_passed += 1
                 print(f"✅ Passed - Status: {response.status_code}")
-                try:
-                    response_data = response.json()
-                    if isinstance(response_data, dict) and len(str(response_data)) < 200:
-                        print(f"   Response: {response_data}")
-                except:
-                    pass
+                if response_data and isinstance(response_data, dict):
+                    if 'title' in response_data:
+                        print(f"   Response: Meeting '{response_data.get('title', 'Unknown')}' - Status: {response_data.get('status', 'N/A')}")
+                    elif isinstance(response_data, list) and len(response_data) > 0:
+                        print(f"   Response: List with {len(response_data)} items")
+                        if response_data[0].get('title'):
+                            print(f"   First item: {response_data[0].get('title', 'Unknown')}")
+                    elif '_id' in response_data:
+                        print(f"   Created/Updated ID: {response_data.get('_id', 'Unknown')}")
             else:
-                error_msg = f"Expected {expected_status}, got {response.status_code}"
-                print(f"❌ Failed - {error_msg}")
-                try:
-                    error_detail = response.text[:200]
-                    print(f"   Error: {error_detail}")
-                    self.errors.append(f"{name}: {error_msg} - {error_detail}")
-                except:
-                    self.errors.append(f"{name}: {error_msg}")
+                print(f"❌ Failed - Expected {expected_status}, got {response.status_code}")
+                if response.content:
+                    print(f"   Error response: {response.text[:300]}")
 
-            return success, response.json() if success else {}
+            self.test_results.append({
+                "name": name,
+                "method": method,
+                "endpoint": endpoint,
+                "expected_status": expected_status,
+                "actual_status": response.status_code,
+                "success": success,
+                "response_data": response_data
+            })
+
+            return success, response_data
 
         except Exception as e:
-            error_msg = f"Error: {str(e)}"
-            print(f"❌ Failed - {error_msg}")
-            self.errors.append(f"{name}: {error_msg}")
+            print(f"❌ Failed - Error: {str(e)}")
+            self.test_results.append({
+                "name": name,
+                "method": method,
+                "endpoint": endpoint,
+                "expected_status": expected_status,
+                "actual_status": None,
+                "success": False,
+                "error": str(e)
+            })
             return False, {}
 
-    def test_dashboard_endpoint(self):
-        """Test main dashboard endpoint"""
-        return self.run_test(
-            "Dashboard Data",
-            "GET",
-            "api/dashboard",
-            200,
-            description="Should return scores, health, productivity, habits, finance data"
-        )
-
-    def test_health_endpoints(self):
-        """Test health-related endpoints"""
-        print("\n=== HEALTH ENDPOINTS ===")
+    def test_meetings_endpoints(self):
+        """Test all meetings-related endpoints"""
         
-        # Test get health log for today
-        success1, _ = self.run_test(
-            "Get Health Log",
-            "GET", 
-            "api/health/log",
-            200,
-            description="Get today's health log"
-        )
-
-        # Test log water
-        success2, water_result = self.run_test(
-            "Log Water",
-            "POST",
-            "api/health/water",
-            200,
-            data={"glasses": 2},
-            description="Quick water logging"
-        )
-
-        # Test create health log
-        success3, _ = self.run_test(
-            "Create Health Log",
-            "POST",
-            "api/health/log",
-            200,
-            data={
-                "sleep_hours": 7.5,
-                "sleep_quality": 8,
-                "water_glasses": 6,
-                "exercise_minutes": 30,
-                "exercise_type": "gym",
-                "meals_logged": 3,
-                "meal_notes": "Healthy breakfast and lunch"
-            },
-            description="Complete health log entry"
-        )
-
-        # Test get health logs (multiple days)
-        success4, _ = self.run_test(
-            "Get Health Logs",
-            "GET",
-            "api/health/logs?days=7",
-            200,
-            description="Get 7 days of health logs"
-        )
-
-        return all([success1, success2, success3, success4])
-
-    def test_productivity_endpoints(self):
-        """Test productivity endpoints"""
-        print("\n=== PRODUCTIVITY ENDPOINTS ===")
+        # 1. Get all meetings
+        print("\n🏠 Testing Basic Meeting Endpoints")
+        success, meetings = self.run_test("Get All Meetings", "GET", "meetings", 200)
         
-        # Test create task
-        success1, task_result = self.run_test(
-            "Create Task",
-            "POST",
-            "api/tasks",
-            200,
-            data={
-                "title": "Test API integration",
-                "priority": "high",
-                "category": "development"
-            },
-            description="Create a new task"
-        )
+        # 2. Get upcoming meetings
+        success, upcoming = self.run_test("Get Upcoming Meetings", "GET", "meetings/upcoming", 200)
         
-        # Get task ID for further tests
-        task_id = task_result.get("_id") if task_result else None
-
-        # Test get tasks
-        success2, _ = self.run_test(
-            "Get Tasks",
-            "GET",
-            "api/tasks",
-            200,
-            description="Get all tasks"
-        )
-
-        # Test update task if we have task_id
-        success3 = True
-        if task_id:
-            success3, _ = self.run_test(
-                "Update Task",
-                "PUT",
-                f"api/tasks/{task_id}",
-                200,
-                data={"status": "completed"},
-                description="Mark task as completed"
-            )
-
-        # Test create focus session
-        success4, _ = self.run_test(
-            "Create Focus Session",
-            "POST",
-            "api/focus-sessions",
-            200,
-            data={
-                "duration_minutes": 45,
-                "tag": "deep_work",
-                "notes": "Productive session"
-            },
-            description="Log a focus session"
-        )
-
-        # Test get focus sessions
-        success5, _ = self.run_test(
-            "Get Focus Sessions",
-            "GET",
-            "api/focus-sessions",
-            200,
-            description="Get focus sessions"
-        )
-
-        # Clean up - delete test task if created
-        if task_id:
-            self.run_test(
-                "Delete Test Task",
-                "DELETE",
-                f"api/tasks/{task_id}",
-                200,
-                description="Clean up test task"
-            )
-
-        return all([success1, success2, success3, success4, success5])
-
-    def test_habits_endpoints(self):
-        """Test habits endpoints"""
-        print("\n=== HABITS ENDPOINTS ===")
+        # 3. Get today's meetings
+        success, today_meetings = self.run_test("Get Today's Meetings", "GET", "meetings/today", 200)
         
-        # Test create habit
-        success1, habit_result = self.run_test(
-            "Create Habit",
-            "POST",
-            "api/habits",
-            200,
-            data={
-                "name": "Test Habit - Drink Water",
-                "category": "health",
-                "target_frequency": "daily"
-            },
-            description="Create a new habit"
-        )
+        # 4. Get meeting reminders
+        success, reminders = self.run_test("Get Meeting Reminders", "GET", "meetings/reminders?window_minutes=30", 200)
+
+        # 5. Get meetings in date range
+        today = datetime.now().strftime('%Y-%m-%d')
+        next_week = (datetime.now() + timedelta(days=7)).strftime('%Y-%m-%d')
+        success, range_meetings = self.run_test("Get Meetings Range", "GET", f"meetings/range?start={today}&end={next_week}", 200)
+
+        print("\n📝 Testing Meeting CRUD Operations")
         
-        habit_id = habit_result.get("_id") if habit_result else None
-
-        # Test get habits
-        success2, _ = self.run_test(
-            "Get Habits",
-            "GET",
-            "api/habits",
-            200,
-            description="Get all habits"
-        )
-
-        # Test toggle habit if we have habit_id
-        success3 = True
-        if habit_id:
-            success3, _ = self.run_test(
-                "Toggle Habit",
-                "POST",
-                f"api/habits/{habit_id}/toggle",
-                200,
-                description="Mark habit as complete for today"
-            )
-
-        # Test get habit logs
-        success4, _ = self.run_test(
-            "Get Habit Logs",
-            "GET",
-            "api/habits/logs?days=7",
-            200,
-            description="Get 7 days of habit logs"
-        )
-
-        # Clean up - delete test habit
-        if habit_id:
-            self.run_test(
-                "Delete Test Habit",
-                "DELETE",
-                f"api/habits/{habit_id}",
-                200,
-                description="Clean up test habit"
-            )
-
-        return all([success1, success2, success3, success4])
-
-    def test_expenses_endpoints(self):
-        """Test expenses endpoints"""
-        print("\n=== EXPENSES ENDPOINTS ===")
+        # 6. Create a new meeting
+        new_meeting = {
+            "title": "Test Meeting - Calendar Testing",
+            "date": "2025-03-20",
+            "start_time": "14:00",
+            "duration_minutes": 60,
+            "location": "Conference Room B",
+            "attendees": ["Alice", "Bob", "Charlie"],
+            "description": "Testing meeting creation for calendar feature",
+            "agenda": "1. Test agenda item\n2. Verify functionality\n3. Check AI features",
+            "meeting_type": "general"
+        }
         
-        # Test SMS parsing (AI endpoint - may be slow)
-        print("⏰ Testing AI SMS parsing (may take 5-10 seconds)...")
-        sample_sms = "Your A/C ending 4532 debited by Rs.1,250.00 at Amazon.in on 15-Jan-2025 for online purchase"
-        success1, parse_result = self.run_test(
-            "Parse Expense SMS",
-            "POST",
-            "api/expenses/parse",
-            200,
-            data={"sms_text": sample_sms},
-            description="AI parsing of SMS text"
-        )
-
-        # Test save expense
-        success2, _ = self.run_test(
-            "Save Expense",
-            "POST",
-            "api/expenses/save",
-            200,
-            data={
-                "amount": 500.0,
-                "currency": "INR",
-                "merchant": "Test Store",
-                "category": "food",
-                "description": "Test expense"
-            },
-            description="Save expense manually"
-        )
-
-        # Test get expenses
-        success3, _ = self.run_test(
-            "Get Expenses",
-            "GET",
-            "api/expenses?days=30",
-            200,
-            description="Get recent expenses"
-        )
-
-        # Test expense summary
-        success4, _ = self.run_test(
-            "Get Expense Summary",
-            "GET",
-            "api/expenses/summary?days=30",
-            200,
-            description="Get expense summary statistics"
-        )
-
-        return all([success1, success2, success3, success4])
-
-    def test_scores_endpoints(self):
-        """Test scoring system endpoints"""
-        print("\n=== SCORING ENDPOINTS ===")
+        success, created = self.run_test("Create New Meeting", "POST", "meetings", 201, new_meeting)
         
-        # Test compute scores
-        success1, _ = self.run_test(
-            "Compute Scores",
-            "POST",
-            "api/scores/compute",
-            200,
-            description="Compute today's scores"
-        )
-
-        # Test get scores
-        success2, _ = self.run_test(
-            "Get Scores",
-            "GET",
-            "api/scores",
-            200,
-            description="Get today's scores"
-        )
-
-        # Test score history
-        success3, _ = self.run_test(
-            "Get Score History",
-            "GET",
-            "api/scores/history?days=7",
-            200,
-            description="Get 7 days score history"
-        )
-
-        return all([success1, success2, success3])
-
-    def test_memories_endpoints(self):
-        """Test behavioral memory endpoints"""
-        print("\n=== MEMORY/INSIGHTS ENDPOINTS ===")
+        if success and created.get('_id'):
+            self.created_meeting_id = created['_id']
+            print(f"   📊 Created meeting with ID: {self.created_meeting_id}")
+            
+            # 7. Get specific meeting details
+            success, details = self.run_test("Get Meeting Details", "GET", f"meetings/{self.created_meeting_id}", 200)
+            
+            # 8. Update meeting
+            update_data = {
+                "title": "Updated Test Meeting - Calendar Testing",
+                "status": "in_progress"
+            }
+            success, updated = self.run_test("Update Meeting", "PUT", f"meetings/{self.created_meeting_id}", 200, update_data)
+            
+            print("\n💬 Testing Meeting Minutes and AI Features")
+            
+            # 9. Save meeting minutes
+            meeting_notes = {
+                "raw_notes": "Meeting started at 2:00 PM.\n\nDiscussion points:\n- Reviewed calendar functionality\n- Alice will implement the frontend changes by Friday\n- Bob will test the API endpoints\n- Charlie will review the documentation\n\nDecisions made:\n- Approve the new calendar design\n- Schedule weekly testing sessions\n\nAction items:\n- Alice: Complete frontend implementation (Due: Friday)\n- Bob: Test all API endpoints (Due: Thursday)\n- Charlie: Update user documentation (Due: Monday)\n\nRisks identified:\n- Potential delay if API changes are needed\n- Integration testing may take longer than expected\n\nNext steps:\n- Follow up meeting scheduled for next Tuesday\n- Daily standup to track progress"
+            }
+            
+            success, minutes_saved = self.run_test("Save Meeting Minutes", "POST", f"meetings/{self.created_meeting_id}/minutes", 200, meeting_notes)
+            
+            if success:
+                # 10. AI Summarize meeting minutes (this may take 5-10 seconds)
+                print("   ⏳ AI Summarization may take 5-10 seconds...")
+                success, summary = self.run_test("AI Summarize Meeting", "POST", f"meetings/{self.created_meeting_id}/minutes/summarize", 200, timeout=15)
+                
+                if success and summary.get('action_items_created'):
+                    print(f"   🤖 AI created {summary['action_items_created']} action items")
+            
+            print("\n✅ Testing Action Items Management")
+            
+            # 11. Get action items for meeting
+            success, action_items = self.run_test("Get Action Items", "GET", f"meetings/{self.created_meeting_id}/action-items", 200)
+            
+            # 12. Create manual action item
+            manual_action = {
+                "title": "Manual test action item",
+                "assignee": "Test User",
+                "due_date": "2025-03-25",
+                "priority": "high"
+            }
+            success, created_action = self.run_test("Create Action Item", "POST", f"meetings/{self.created_meeting_id}/action-items", 201, manual_action)
+            
+            if success and created_action.get('_id'):
+                action_id = created_action['_id']
+                
+                # 13. Update action item status
+                action_update = {"status": "done"}
+                success, updated_action = self.run_test("Update Action Item Status", "PUT", f"meetings/{self.created_meeting_id}/action-items/{action_id}", 200, action_update)
+                
+                # 14. Delete action item
+                success, deleted_action = self.run_test("Delete Action Item", "DELETE", f"meetings/{self.created_meeting_id}/action-items/{action_id}", 200)
+            
+            # 15. Final update meeting to completed status
+            completion_update = {"status": "completed"}
+            success, completed = self.run_test("Mark Meeting Complete", "PUT", f"meetings/{self.created_meeting_id}", 200, completion_update)
+            
+            # 16. Clean up - delete test meeting
+            success, deleted = self.run_test("Delete Test Meeting", "DELETE", f"meetings/{self.created_meeting_id}", 200)
         
-        # Test get memories
-        success1, _ = self.run_test(
-            "Get Memories",
-            "GET",
-            "api/memories",
-            200,
-            description="Get behavioral patterns"
-        )
-
-        # Test create memory
-        success2, _ = self.run_test(
-            "Create Memory",
-            "POST",
-            "api/memories",
-            200,
-            data={
-                "pattern": "Test pattern - User drinks more water on workout days",
-                "domain": "health",
-                "tags": ["hydration", "exercise"]
-            },
-            description="Create a behavioral memory"
-        )
-
-        # Test AI pattern analysis (may be slow)
-        print("⏰ Testing AI pattern analysis (may take 5-10 seconds)...")
-        success3, _ = self.run_test(
-            "Analyze Patterns",
-            "POST",
-            "api/memories/analyze",
-            200,
-            description="AI analysis of behavioral patterns"
-        )
-
-        return all([success1, success2, success3])
-
-    def test_coach_endpoints(self):
-        """Test AI coach endpoints"""
-        print("\n=== AI COACH ENDPOINTS ===")
+        print("\n🎯 Additional Meeting Features")
         
-        # Test generate brief (AI endpoint - slow)
-        print("⏰ Testing AI brief generation (may take 5-10 seconds)...")
-        success1, _ = self.run_test(
-            "Generate Morning Brief",
-            "POST",
-            "api/coach/brief",
-            200,
-            data={"brief_type": "morning"},
-            description="Generate AI morning brief"
-        )
+        # 17. Check if Team Standup meeting exists (mentioned in context)
+        all_meetings_check = self.run_test("Check for Team Standup Meeting", "GET", "meetings", 200)
+        if all_meetings_check[0] and all_meetings_check[1]:
+            team_standups = [m for m in all_meetings_check[1] if 'standup' in m.get('title', '').lower() or 'team standup' in m.get('title', '').lower()]
+            if team_standups:
+                print(f"   📅 Found {len(team_standups)} existing Team Standup meeting(s)")
+                standup = team_standups[0]
+                print(f"   Details: {standup.get('title')} on {standup.get('date')} at {standup.get('start_time')}")
+            else:
+                print("   📅 No existing Team Standup meetings found")
 
-        # Test get briefs
-        success2, _ = self.run_test(
-            "Get Briefs",
-            "GET",
-            "api/coach/briefs?days=7",
-            200,
-            description="Get recent AI briefs"
-        )
-
-        return all([success1, success2])
-
-    def test_simulate_endpoint(self):
-        """Test data simulation endpoint"""
-        print("\n=== DATA SIMULATION ===")
+    def print_summary(self):
+        print(f"\n📊 Backend API Test Summary")
+        print(f"Tests run: {self.tests_run}")
+        print(f"Tests passed: {self.tests_passed}")
+        print(f"Success rate: {(self.tests_passed/self.tests_run)*100:.1f}%")
         
-        success, result = self.run_test(
-            "Simulate Week Data",
-            "POST",
-            "api/simulate/week",
-            200,
-            description="Generate sample data for testing"
-        )
+        if self.tests_passed < self.tests_run:
+            print(f"\n❌ Failed Tests:")
+            for result in self.test_results:
+                if not result['success']:
+                    print(f"   - {result['name']}: {result.get('error', 'Status code mismatch')}")
         
-        if success and result:
-            print(f"   Generated data for {result.get('days_simulated', 0)} days")
-        
-        return success
+        return self.tests_passed == self.tests_run
 
 def main():
-    print("🚀 Starting Life OS API Test Suite")
-    print("=" * 50)
+    print("🧪 LIFE.OS Meetings Calendar - Backend API Testing")
+    print("=" * 60)
     
-    tester = LifeOSAPITester()
-    
-    # Track results for each test category
-    results = {}
+    tester = MeetingsAPITester()
     
     try:
-        # Test main dashboard
-        results['dashboard'] = tester.test_dashboard_endpoint()
+        tester.test_meetings_endpoints()
+        success = tester.print_summary()
         
-        # Test all endpoints systematically
-        results['health'] = tester.test_health_endpoints()
-        results['productivity'] = tester.test_productivity_endpoints()
-        results['habits'] = tester.test_habits_endpoints()
-        results['expenses'] = tester.test_expenses_endpoints()
-        results['scores'] = tester.test_scores_endpoints()
-        results['memories'] = tester.test_memories_endpoints()
-        results['coach'] = tester.test_coach_endpoints()
-        results['simulation'] = tester.test_simulate_endpoint()
+        return 0 if success else 1
         
-    except KeyboardInterrupt:
-        print("\n❌ Tests interrupted by user")
-        return 1
     except Exception as e:
-        print(f"\n❌ Critical error during testing: {str(e)}")
+        print(f"\n💥 Critical error during testing: {str(e)}")
         return 1
-    
-    # Print comprehensive results
-    print("\n" + "=" * 50)
-    print("📊 TEST RESULTS SUMMARY")
-    print("=" * 50)
-    print(f"✅ Total tests passed: {tester.tests_passed}")
-    print(f"❌ Total tests failed: {tester.tests_run - tester.tests_passed}")
-    print(f"🔢 Total tests run: {tester.tests_run}")
-    print(f"📈 Success rate: {(tester.tests_passed/tester.tests_run)*100:.1f}%" if tester.tests_run > 0 else "No tests run")
-    
-    # Category breakdown
-    print("\n📋 Results by Category:")
-    for category, success in results.items():
-        status = "✅ PASS" if success else "❌ FAIL"
-        print(f"   {category.capitalize()}: {status}")
-    
-    # Show errors if any
-    if tester.errors:
-        print("\n❌ ERRORS ENCOUNTERED:")
-        for error in tester.errors:
-            print(f"   • {error}")
-    
-    # Final verdict
-    overall_success = tester.tests_passed == tester.tests_run
-    if overall_success:
-        print(f"\n🎉 ALL TESTS PASSED! API is working correctly.")
-    else:
-        print(f"\n⚠️  {tester.tests_run - tester.tests_passed} test(s) failed. See details above.")
-    
-    return 0 if overall_success else 1
 
 if __name__ == "__main__":
     sys.exit(main())

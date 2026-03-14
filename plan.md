@@ -9,7 +9,14 @@
 - Provide **gamified scoring**:
   - Health Score, Focus Score, Financial Discipline Score, Habit Consistency Score, and composite Life Score (0–100).
 - Support **manual entry + simulated auto-tracking** for demos and quick onboarding.
-- Current status: **Phase 1 and Phase 2 are complete; the app is fully functional.** Focus now is **Phase 3 polish and enhancements**.
+- Add **Built-in Calendar + Meeting Manager** (manual entry) with:
+  - Meeting invites you can track (e.g., “Tue Mar 17, 2026 — 11:30 AM”)
+  - AI-powered meeting minutes summarization (raw notes → structured minutes)
+  - Meeting action items tracking (pending/done)
+  - Notifications/reminders for upcoming meetings
+- External calendar integrations (**Google/Outlook**) are deferred to a later phase.
+
+**Current status:** Core Life OS V1 is complete and functioning (dashboard, tracking, AI coach, memory, scoring, timelines). Next implementation focus is the **Calendar & Meeting Manager** feature set.
 
 ---
 
@@ -76,111 +83,123 @@
 
 ---
 
-### Phase 3 — Feature Expansion + Polish (quality, UX, reliability) 🚧 IN PROGRESS
-**Goal:** Improve UX polish, fill small gaps, increase reliability, and deepen behavioral intelligence.
+### Phase 3 — Calendar & Meeting Manager (Built-in) 🚧 NEXT
+**Goal:** Add a built-in calendar/meeting system with AI meeting minutes, action items, and reminders—without external calendar integrations yet.
 
-#### 3A) UX + UI Polish (Mission Control refinement)
-- Ensure all pages render well across breakpoints and with empty/partial data.
-- Reduce friction in key flows:
-  - Logging (health/habits) should be “one minute or less”
-  - Expense parsing should feel instant (loading states, clear errors)
-- Improve consistency:
-  - Standardize badges, card headers, spacing, and typography
-  - Add/verify skeletons or meaningful empty states on all panels
-- Fix small dev warnings and cleanup:
-  - React hook dependency warnings (optional) or add intentional eslint disables where appropriate
+#### 3A) Backend: Meetings, Minutes, Action Items, Reminders
+**New MongoDB collections**
+- `meetings`
+- `meeting_minutes`
+- `meeting_action_items`
 
-#### 3B) Data + Demo Readiness
-- Verify **Simulate Week** produces convincingly varied data across domains:
-  - Sleep variability, hydration variance, focus sessions, expense categories
-  - Memories that demonstrate “behavioral intelligence” clearly
-- Add “reset demo data” endpoint/button (optional) for repeated demos.
+**New/updated API endpoints**
+- Meetings CRUD
+  - `POST /api/meetings` — create meeting
+  - `GET /api/meetings` — list meetings (default recent/upcoming)
+  - `GET /api/meetings/{id}` — meeting detail
+  - `PUT /api/meetings/{id}` — update meeting
+  - `DELETE /api/meetings/{id}` — delete meeting
+- Meeting queries
+  - `GET /api/meetings/today` — today’s meetings
+  - `GET /api/meetings/upcoming` — upcoming meetings (e.g., next 7 days)
+  - `GET /api/meetings/range?start=YYYY-MM-DD&end=YYYY-MM-DD` — date range view
+- Minutes + AI summarization
+  - `POST /api/meetings/{id}/minutes` — store raw meeting notes
+  - `POST /api/meetings/{id}/minutes/summarize` — GPT summarizes into:
+    - key points
+    - decisions
+    - risks/blockers
+    - action items (structured)
+- Action item tracking
+  - `POST /api/meetings/{id}/action-items` — create action items (manual or from AI)
+  - `GET /api/meetings/{id}/action-items` — list
+  - `PUT /api/meetings/{id}/action-items/{action_item_id}` — update (status/owner/due)
+- Reminders
+  - `GET /api/meetings/reminders?window_minutes=30` — meetings needing reminders soon
 
-#### 3C) Long-Term Memory Improvements
-- Improve pattern storage structure:
-  - Add evidence references (dates, supporting metrics)
-  - Add memory deduplication/merge rules (avoid near-duplicates)
-- Retrieval improvements:
-  - Upgrade from simple sorting to relevance ranking (domain + tags + recency)
-  - (Stretch) embeddings-based retrieval for higher accuracy
-- Add lightweight “memory consolidation” job:
-  - Weekly summaries of stable patterns
-  - Decay/retire outdated patterns
+**Reminder logic (MVP)**
+- Server returns meetings starting within the next N minutes that haven’t been reminded yet.
+- Store reminder state on meeting document (e.g., `reminder_sent_at`) to avoid duplicates.
 
-#### 3D) Coaching + Behavioral Detection Enhancements
-- Add/extend detectors (rule-based + AI-assisted):
-  - Procrastination proxies (low focus + high task backlog)
-  - Sleep debt trends (multi-day deficits)
-  - Spending spikes and category drift
-  - Habit drop-off on weekends/busy days
-- Coaching improvements:
-  - Always include 1–2 memory-based references when relevant
-  - Provide “next best action” suggestions with minimal steps
+#### 3B) Frontend: Calendar UX + Meeting Detail + Notifications
+**New navigation item + page**
+- Add “Calendar” to left rail and mobile navigation.
 
-#### 3E) Scoring System Enhancements
-- Explainability:
-  - Show what drove each score (top contributors)
-- Customization:
-  - Allow user-adjustable targets/weights (sleep target, water target, budget)
-- Reliability:
-  - Ensure score computation is robust with missing logs
+**New Calendar page**
+- Views:
+  - Today list (time-ordered)
+  - Week list (by day)
+  - Range picker (optional) using existing components
+- Create meeting form:
+  - title, date, time, duration, location, attendees
+  - description/agenda
 
-#### 3F) Reliability + Guardrails
-- AI call resilience:
-  - Retry/backoff for GPT calls
-  - JSON parse hardening and fallbacks
-  - Cost controls (caching, batching)
-- Observability:
-  - Add basic logging for AI failures and latency
+**Meeting detail modal/page**
+- Meeting header: time, location, attendees
+- Notes input: paste raw meeting notes
+- “Summarize with AI” button
+- Display AI minutes sections + extracted action items
+- Action items list with checkbox toggle (pending/done)
 
-**Testing (Phase 3)**
-- Add regression checks for:
-  - Simulated data → dashboard → charts
-  - AI parse → save expense → summary updates
-  - Brief generation under missing-data scenarios
+**Notifications/reminders (in-app)**
+- Poll `GET /api/meetings/reminders` on an interval (e.g., every 60s) while app is open.
+- Use Sonner toasts for “Meeting starts in 30 minutes” + deep link to meeting detail.
+- Dashboard widget: “Upcoming Meetings” (next 1–3) with start time.
+
+#### 3C) Meeting Data → Long-term Memory (Optional enhancement)
+- Convert recurring meeting patterns into memory:
+  - “Back-to-back meeting days correlate with low hydration”
+  - “High meeting load correlates with overspending”
+- (Later) Use meeting load as a feature in coaching prompts.
+
+#### 3D) Testing for Calendar Feature
+- Backend tests:
+  - Create meeting → list today/upcoming → range query
+  - Add minutes → summarize → action items created
+  - Reminders endpoint returns correct meetings in window
+- Frontend tests:
+  - Calendar navigation
+  - Meeting create/edit
+  - AI summarize flow
+  - Toast reminder appears for upcoming meeting
 
 **User stories (Phase 3)**
-1. As a user, I want the AI to recall relevant long-term patterns more accurately so coaching feels consistent.
-2. As a user, I want weekly trend insights so I can adjust routines based on evidence.
-3. As a user, I want spending anomaly alerts so I catch stress spending early.
-4. As a user, I want to tune score targets/weights so the Life Score reflects my priorities.
-5. As a user, I want the app to feel fast and reliable even with frequent AI usage.
+1. As a user, I can add a meeting with title, date, time, duration, location, and attendees.
+2. As a user, I can see my meetings for today and upcoming week in a calendar-like view.
+3. As a user, I can add raw meeting notes and have AI summarize them into key points, decisions, and action items.
+4. As a user, I can track action items from meetings with status (pending/done).
+5. As a user, I get reminded about upcoming meetings on the dashboard.
+6. As a user, I can see my Tuesday Mar 17 11:30 AM meeting tracked in the system.
 
 ---
 
-### Phase 4 — Hardening + Optional Auth (after review)
-- Confirm whether to add authentication.
-  - If approved: JWT auth + per-user data isolation
-- Add background jobs:
-  - Daily recompute of scores
-  - Scheduled memory consolidation
-- Stronger edge-case handling:
-  - Malformed SMS formats
-  - Missing/partial logs
-  - AI provider downtime (fallback behavior)
+### Phase 4 — External Calendar Integrations (Google/Outlook) ⏳ LATER
+**Goal:** Sync meetings with Google Calendar and Outlook, once credentials and OAuth are set up.
 
-**User stories (Phase 4)**
-1. As a user, I want my data private with a secure login so I can use the app daily.
-2. As a user, I want daily scores generated automatically so I don’t do manual recomputes.
-3. As a user, I want robust handling of weird SMS formats so expense tracking never breaks.
-4. As a user, I want the app to work even if AI is temporarily unavailable so I’m not blocked.
-5. As a user, I want confidence that updates won’t break my core workflow.
+**Planned scope**
+- Google Calendar OAuth + event sync
+- Outlook/Microsoft Graph OAuth + event sync
+- Conflict resolution + mapping external event IDs to internal meetings
+- Optional: two-way sync or read-only mode
 
 ---
 
 ## 3) Next Actions
-1. Phase 3A: Polish UI/UX across all pages (responsive, empty states, consistent card lattice).
-2. Phase 3B: Validate and tune **Simulate Week** for a strong demo narrative.
-3. Phase 3C: Improve memory consolidation/dedup and retrieval relevance.
-4. Phase 3D: Strengthen behavioral detectors and ensure briefs reference memory when relevant.
-5. Phase 3E: Add score explainability + optional user tuning controls.
-6. Run a second regression test pass after polish (especially AI flows and timeline charts).
+1. Implement Phase 3A backend: `meetings`, `minutes`, `action items`, `reminders` endpoints + Mongo indexes.
+2. Implement Phase 3B frontend: Calendar page + meeting detail + AI minutes summarization UI.
+3. Add reminder polling + toast notifications + dashboard “Upcoming Meetings” widget.
+4. Add tests and run testing agent again focusing on new meeting flows.
+5. After stable: plan Phase 4 Google/Outlook integrations (OAuth + API credentials).
 
 ---
 
 ## 4) Success Criteria
 - Phase 1: POC reproducibly demonstrates expense parsing, memory upsert/retrieve, coaching, and scoring. ✅ Met
 - Phase 2: User can log data, parse expenses, generate briefs, see scores, and view learned patterns. ✅ Met
-- Long-term memory: Coaching references relevant learned patterns when applicable. ✅ Met (baseline)
-- Scores: Stable 0–100 outputs with clear drivers; Life Score updates daily and trends render. ✅ Met (baseline)
-- Phase 3 polish: Improved UX, clearer score drivers, stronger pattern intelligence, and better resilience for AI failures.
+- Phase 3 (Calendar):
+  - User can create meetings and view them by today/upcoming/range.
+  - User can paste meeting notes and get AI-generated structured minutes.
+  - Action items are created/tracked per meeting.
+  - In-app reminders notify the user of meetings starting soon.
+- Phase 4 (Integrations, later):
+  - User can connect Google/Outlook and sync invites into the built-in meeting manager.

@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Toaster, toast } from 'sonner';
 import {
   LayoutDashboard, Heart, Brain, Target, Wallet, Sparkles, LineChart, Lightbulb,
-  Menu, X, Plus, Droplets, Timer, ListTodo, MessageSquare, ChevronRight
+  Menu, X, Plus, Droplets, Timer, ListTodo, MessageSquare, ChevronRight, Calendar
 } from 'lucide-react';
 import { Button } from './components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from './components/ui/sheet';
@@ -16,12 +16,14 @@ import Expenses from './pages/Expenses';
 import Coach from './pages/Coach';
 import Insights from './pages/Insights';
 import Timeline from './pages/Timeline';
+import Meetings from './pages/Meetings';
 import './App.css';
 
 const API_BASE = process.env.REACT_APP_BACKEND_URL || '';
 
 const navItems = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { path: '/calendar', label: 'Calendar', icon: Calendar },
   { path: '/health', label: 'Health', icon: Heart },
   { path: '/productivity', label: 'Productivity', icon: Brain },
   { path: '/habits', label: 'Habits', icon: Target },
@@ -92,6 +94,34 @@ function AppLayout() {
     return () => clearInterval(interval);
   }, [fetchDashboard]);
 
+  // Meeting reminder polling
+  useEffect(() => {
+    const checkReminders = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/meetings/reminders?window_minutes=30`);
+        if (res.ok) {
+          const meetings = await res.json();
+          for (const meeting of meetings) {
+            const [h, m] = (meeting.start_time || '00:00').split(':');
+            const hour = parseInt(h);
+            const ampm = hour >= 12 ? 'PM' : 'AM';
+            const hour12 = hour % 12 || 12;
+            const timeStr = `${hour12}:${m} ${ampm}`;
+            toast.info(`Meeting Reminder: "${meeting.title}" at ${timeStr}`, {
+              duration: 10000,
+              description: meeting.location ? `Location: ${meeting.location}` : undefined,
+            });
+            // Acknowledge reminder
+            await fetch(`${API_BASE}/api/meetings/reminders/${meeting._id}/ack`, { method: 'POST' });
+          }
+        }
+      } catch (e) { /* silent fail */ }
+    };
+    checkReminders();
+    const reminderInterval = setInterval(checkReminders, 60000); // Check every minute
+    return () => clearInterval(reminderInterval);
+  }, []);
+
   const refreshDashboard = () => fetchDashboard();
 
   return (
@@ -146,6 +176,7 @@ function AppLayout() {
           <AnimatePresence mode="wait">
             <Routes>
               <Route path="/" element={<Dashboard data={dashboardData} loading={loading} onRefresh={refreshDashboard} />} />
+              <Route path="/calendar" element={<Meetings onRefresh={refreshDashboard} />} />
               <Route path="/health" element={<Health onRefresh={refreshDashboard} />} />
               <Route path="/productivity" element={<Productivity onRefresh={refreshDashboard} />} />
               <Route path="/habits" element={<Habits onRefresh={refreshDashboard} />} />

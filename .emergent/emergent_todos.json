@@ -1,42 +1,22 @@
 [
   {
-    "content": "Phase 1: Setup environment (add LLM key, install deps)",
+    "content": "Phase 3: Build backend - meetings CRUD, minutes, action items, reminders endpoints",
     "status": "completed"
   },
   {
-    "content": "Phase 1: Build POC endpoints (AI coaching, expense parsing, memory, scoring)",
+    "content": "Phase 3: Build frontend - Calendar page, meeting detail, AI minutes, notifications",
     "status": "completed"
   },
   {
-    "content": "Phase 1: Test POC with Python test script",
+    "content": "Phase 3: Add Calendar to navigation + Dashboard upcoming meetings widget",
     "status": "completed"
   },
   {
-    "content": "Phase 1: Fix POC until all tests pass",
+    "content": "Phase 3: Add reminder polling + toast notifications",
     "status": "completed"
   },
   {
-    "content": "Phase 2: Get design guidelines from design agent",
-    "status": "completed"
-  },
-  {
-    "content": "Phase 2: Build full backend (all endpoints, models, AI integration)",
-    "status": "completed"
-  },
-  {
-    "content": "Phase 2: Build full frontend (dark dashboard, all screens)",
-    "status": "completed"
-  },
-  {
-    "content": "Phase 2: All user stories covered in Development and testing",
-    "status": "completed"
-  },
-  {
-    "content": "Phase 2: End to End Testing using Testing Agent",
-    "status": "completed"
-  },
-  {
-    "content": "Phase 3: Polish UI details and fix any remaining issues",
-    "status": "completed"
+    "content": "Phase 3: End to End Testing using Testing Agent",
+    "status": "in_progress"
   }
 ]

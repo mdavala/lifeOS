@@ -9,7 +9,8 @@ import { Separator } from '../components/ui/separator';
 import {
   Heart, Brain, Wallet, Target, Droplets, Timer, ListTodo,
   MessageSquare, TrendingUp, TrendingDown, Minus, Sparkles,
-  Moon, Dumbbell, UtensilsCrossed, ArrowRight, Zap, Database, Lightbulb
+  Moon, Dumbbell, UtensilsCrossed, ArrowRight, Zap, Database, Lightbulb,
+  Calendar, Clock, MapPin
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -246,6 +247,65 @@ export default function Dashboard({ data, loading, onRefresh }) {
           </Button>
         </CardContent>
       </Card>
+
+      {/* Upcoming Meetings */}
+      {(data?.upcoming_meetings?.length > 0) && (
+        <Card className="border-[hsl(var(--border))] bg-[hsl(var(--card))]">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-sm font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                <Calendar size={14} className="inline mr-1 text-[hsl(var(--primary))]" />
+                Upcoming Meetings
+              </CardTitle>
+              <Button variant="ghost" size="sm" onClick={() => navigate('/calendar')} data-testid="dashboard-view-calendar">
+                View All <ArrowRight size={14} className="ml-1" />
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {data.upcoming_meetings.map((meeting, i) => {
+                const meetingDate = new Date(meeting.date + 'T00:00:00');
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                const tomorrow = new Date(today);
+                tomorrow.setDate(tomorrow.getDate() + 1);
+                let dayLabel = meetingDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+                if (meetingDate.getTime() === today.getTime()) dayLabel = 'Today';
+                if (meetingDate.getTime() === tomorrow.getTime()) dayLabel = 'Tomorrow';
+                const [h, m] = (meeting.start_time || '00:00').split(':');
+                const hour = parseInt(h);
+                const ampm = hour >= 12 ? 'PM' : 'AM';
+                const hour12 = hour % 12 || 12;
+                const timeStr = `${hour12}:${m} ${ampm}`;
+                return (
+                  <div
+                    key={meeting._id || i}
+                    className="flex items-center gap-3 p-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] cursor-pointer hover:border-[hsl(var(--ring))/0.3]"
+                    onClick={() => navigate('/calendar')}
+                  >
+                    <div className="w-10 h-10 rounded-lg bg-[hsl(var(--primary)/0.1)] flex flex-col items-center justify-center">
+                      <span className="text-[10px] text-[hsl(var(--primary))] font-bold uppercase">{dayLabel.split(' ')[0]}</span>
+                      <span className="text-xs font-bold text-[hsl(var(--primary))]">{meetingDate.getDate()}</span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="text-sm font-medium">{meeting.title}</span>
+                      <div className="flex items-center gap-2 mt-0.5 text-xs text-[hsl(var(--muted-foreground))]">
+                        <Clock size={10} /> <span>{timeStr}</span>
+                        <span>({meeting.duration_minutes}min)</span>
+                        {meeting.location && (
+                          <><MapPin size={10} /> <span className="truncate">{meeting.location}</span></>
+                        )}
+                      </div>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] capitalize">{meeting.status}</Badge>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Today's Summary + Latest Brief */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

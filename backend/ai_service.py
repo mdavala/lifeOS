@@ -167,3 +167,74 @@ Return ONLY valid JSON (no markdown):
         return json.loads(clean)
     except json.JSONDecodeError:
         return {"new_patterns": [], "updated_patterns": []}
+
+
+
+async def summarize_meeting_notes(raw_notes: str, meeting_context: dict) -> dict:
+    """Use AI to summarize raw meeting notes into structured minutes."""
+    context_str = ""
+    if meeting_context.get("title"):
+        context_str += f"Meeting: {meeting_context['title']}\n"
+    if meeting_context.get("date"):
+        context_str += f"Date: {meeting_context['date']}\n"
+    if meeting_context.get("attendees"):
+        context_str += f"Attendees: {', '.join(meeting_context['attendees'])}\n"
+    if meeting_context.get("agenda"):
+        context_str += f"Agenda: {meeting_context['agenda']}\n"
+
+    chat = LlmChat(
+        api_key=LLM_KEY,
+        session_id=f"meeting-minutes-{uuid.uuid4().hex[:8]}",
+        system_message=f"""You are a professional meeting minutes assistant. Given raw meeting notes, structure them into a clear, organized summary.
+
+Meeting context:
+{context_str}
+
+Return ONLY valid JSON (no markdown wrapping):
+{{
+  "summary": "<2-3 sentence executive summary of the meeting>",
+  "key_points": [
+    "<key discussion point 1>",
+    "<key discussion point 2>",
+    "<key discussion point 3>"
+  ],
+  "decisions": [
+    "<decision made 1>",
+    "<decision made 2>"
+  ],
+  "action_items": [
+    {{
+      "title": "<what needs to be done>",
+      "assignee": "<who is responsible, if mentioned>",
+      "due_date": "<deadline if mentioned, else null>",
+      "priority": "<high|medium|low>"
+    }}
+  ],
+  "risks_blockers": [
+    "<risk or blocker 1>"
+  ],
+  "next_steps": "<what happens next / when is the follow-up>"
+}}"""
+    )
+    chat.with_model("openai", "gpt-4.1-mini")
+
+    msg = UserMessage(text=f"Here are the raw meeting notes to summarize:\n\n{raw_notes}")
+    response = await chat.send_message(msg)
+
+    clean = response.strip()
+    if clean.startswith("```"):
+        clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]
+        if clean.endswith("```"):
+            clean = clean[:-3]
+        clean = clean.strip()
+    try:
+        return json.loads(clean)
+    except json.JSONDecodeError:
+        return {
+            "summary": clean[:500],
+            "key_points": [],
+            "decisions": [],
+            "action_items": [],
+            "risks_blockers": [],
+            "next_steps": ""
+        }

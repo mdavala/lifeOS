@@ -52,6 +52,9 @@ async def lifespan(app: FastAPI):
     await db["memories"].create_index([("domain", 1), ("evidence_count", -1)])
     await db["briefs"].create_index([("type", 1), ("date", 1)])
     await db["tasks"].create_index("status")
+    await db["meetings"].create_index([("date", 1), ("start_time", 1)])
+    await db["meetings"].create_index("status")
+    await db["meeting_action_items"].create_index("meeting_id")
     yield
 
 
@@ -131,6 +134,50 @@ class MemoryCreate(BaseModel):
     pattern: str
     domain: str = "general"
     tags: list = []
+
+
+class MeetingCreate(BaseModel):
+    title: str
+    date: str  # YYYY-MM-DD
+    start_time: str  # HH:MM (24h format)
+    duration_minutes: int = 60
+    location: str = ""
+    attendees: list = []
+    description: str = ""
+    agenda: str = ""
+    meeting_type: str = "general"  # general, standup, 1on1, review, workshop
+
+
+class MeetingUpdate(BaseModel):
+    title: Optional[str] = None
+    date: Optional[str] = None
+    start_time: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    location: Optional[str] = None
+    attendees: Optional[list] = None
+    description: Optional[str] = None
+    agenda: Optional[str] = None
+    status: Optional[str] = None  # scheduled, in_progress, completed, cancelled
+    meeting_type: Optional[str] = None
+
+
+class MeetingMinutesCreate(BaseModel):
+    raw_notes: str
+
+
+class MeetingActionItemCreate(BaseModel):
+    title: str
+    assignee: str = ""
+    due_date: Optional[str] = None
+    priority: str = "medium"  # low, medium, high
+
+
+class MeetingActionItemUpdate(BaseModel):
+    title: Optional[str] = None
+    assignee: Optional[str] = None
+    due_date: Optional[str] = None
+    priority: Optional[str] = None
+    status: Optional[str] = None  # pending, in_progress, done
 
 
 # ================= HEALTH ENDPOINTS =================
@@ -691,6 +738,16 @@ async def get_dashboard():
     # Memories count
     memories_count = await db["memories"].count_documents({})
     
+    # Upcoming meetings (today + next 3 days)
+    meeting_end = (datetime.utcnow() + timedelta(days=3)).strftime("%Y-%m-%d")
+    upcoming_meetings_cursor = db["meetings"].find({
+        "date": {"$gte": today, "$lte": meeting_end},
+        "status": {"$in": ["scheduled", "in_progress"]}
+    }).sort([("date", 1), ("start_time", 1)]).limit(5)
+    upcoming_meetings = []
+    async for doc in upcoming_meetings_cursor:
+        upcoming_meetings.append(serialize_doc(doc))
+    
     return {
         "date": today,
         "scores": scores,
@@ -716,7 +773,8 @@ async def get_dashboard():
             "transactions_today": len(expenses_today)
         },
         "latest_brief": serialize_doc(latest_brief) if latest_brief else None,
-        "memories_count": memories_count
+        "memories_count": memories_count,
+        "upcoming_meetings": upcoming_meetings
     }
 
 
@@ -809,6 +867,236 @@ async def simulate_week_data():
             await db["memories"].insert_one(mem)
     
     return results
+
+
+# ================= MEETINGS ENDPOINTS =================
+
+@app.post("/api/meetings")
+async def create_meeting(meeting: MeetingCreate):
+    doc = meeting.model_dump()
+    doc["status"] = "scheduled"
+    doc["minutes"] = None
+    doc["ai_summary"] = None
+    doc["reminder_sent"] = False
+    doc["created_at"] = datetime.utcnow()
+    result = await db["meetings"].insert_one(doc)
+    doc["_id"] = str(result.inserted_id)
+    return serialize_doc(doc)
+
+
+@app.get("/api/meetings")
+async def get_meetings(days: int = 30):
+    start = (datetime.utcnow() - timedelta(days=7)).strftime("%Y-%m-%d")
+    end = (datetime.utcnow() + timedelta(days=days)).strftime("%Y-%m-%d")
+    cursor = db["meetings"].find({
+        "date": {"$gte": start, "$lte": end}
+    }).sort([("date", 1), ("start_time", 1)])
+    meetings = []
+    async for doc in cursor:
+        # Get action items count
+        action_count = await db["meeting_action_items"].count_documents({"meeting_id": str(doc["_id"])})
+        done_count = await db["meeting_action_items"].count_documents({"meeting_id": str(doc["_id"]), "status": "done"})
+        serialized = serialize_doc(doc)
+        serialized["action_items_count"] = action_count
+        serialized["action_items_done"] = done_count
+        meetings.append(serialized)
+    return meetings
+
+
+@app.get("/api/meetings/today")
+async def get_today_meetings():
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    cursor = db["meetings"].find({"date": today}).sort("start_time", 1)
+    meetings = []
+    async for doc in cursor:
+        meetings.append(serialize_doc(doc))
+    return meetings
+
+
+@app.get("/api/meetings/upcoming")
+async def get_upcoming_meetings(days: int = 7):
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    end = (datetime.utcnow() + timedelta(days=days)).strftime("%Y-%m-%d")
+    cursor = db["meetings"].find({
+        "date": {"$gte": today, "$lte": end},
+        "status": {"$in": ["scheduled", "in_progress"]}
+    }).sort([("date", 1), ("start_time", 1)])
+    meetings = []
+    async for doc in cursor:
+        meetings.append(serialize_doc(doc))
+    return meetings
+
+
+@app.get("/api/meetings/range")
+async def get_meetings_range(start: str, end: str):
+    cursor = db["meetings"].find({
+        "date": {"$gte": start, "$lte": end}
+    }).sort([("date", 1), ("start_time", 1)])
+    meetings = []
+    async for doc in cursor:
+        meetings.append(serialize_doc(doc))
+    return meetings
+
+
+@app.get("/api/meetings/reminders")
+async def get_meeting_reminders(window_minutes: int = 30):
+    """Get meetings starting within the next N minutes that haven't been reminded."""
+    now = datetime.utcnow()
+    today = now.strftime("%Y-%m-%d")
+    current_time = now.strftime("%H:%M")
+    future_time = (now + timedelta(minutes=window_minutes)).strftime("%H:%M")
+    
+    cursor = db["meetings"].find({
+        "date": today,
+        "start_time": {"$gte": current_time, "$lte": future_time},
+        "status": "scheduled",
+        "reminder_sent": {"$ne": True}
+    })
+    meetings = []
+    async for doc in cursor:
+        meetings.append(serialize_doc(doc))
+    return meetings
+
+
+@app.post("/api/meetings/reminders/{meeting_id}/ack")
+async def acknowledge_reminder(meeting_id: str):
+    """Mark a meeting reminder as sent/acknowledged."""
+    await db["meetings"].update_one(
+        {"_id": ObjectId(meeting_id)},
+        {"$set": {"reminder_sent": True}}
+    )
+    return {"status": "ok"}
+
+
+@app.get("/api/meetings/{meeting_id}")
+async def get_meeting(meeting_id: str):
+    doc = await db["meetings"].find_one({"_id": ObjectId(meeting_id)})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    serialized = serialize_doc(doc)
+    # Get action items
+    action_cursor = db["meeting_action_items"].find({"meeting_id": meeting_id}).sort("created_at", 1)
+    action_items = []
+    async for item in action_cursor:
+        action_items.append(serialize_doc(item))
+    serialized["action_items"] = action_items
+    return serialized
+
+
+@app.put("/api/meetings/{meeting_id}")
+async def update_meeting(meeting_id: str, update: MeetingUpdate):
+    update_dict = {k: v for k, v in update.model_dump().items() if v is not None}
+    if update_dict:
+        update_dict["updated_at"] = datetime.utcnow()
+        await db["meetings"].update_one({"_id": ObjectId(meeting_id)}, {"$set": update_dict})
+    doc = await db["meetings"].find_one({"_id": ObjectId(meeting_id)})
+    return serialize_doc(doc)
+
+
+@app.delete("/api/meetings/{meeting_id}")
+async def delete_meeting(meeting_id: str):
+    await db["meetings"].delete_one({"_id": ObjectId(meeting_id)})
+    await db["meeting_action_items"].delete_many({"meeting_id": meeting_id})
+    return {"status": "deleted"}
+
+
+# ================= MEETING MINUTES + AI =================
+
+@app.post("/api/meetings/{meeting_id}/minutes")
+async def save_meeting_minutes(meeting_id: str, minutes: MeetingMinutesCreate):
+    """Save raw meeting notes."""
+    await db["meetings"].update_one(
+        {"_id": ObjectId(meeting_id)},
+        {"$set": {"minutes": minutes.raw_notes, "minutes_updated_at": datetime.utcnow()}}
+    )
+    return {"status": "ok", "meeting_id": meeting_id}
+
+
+@app.post("/api/meetings/{meeting_id}/minutes/summarize")
+async def summarize_meeting_minutes(meeting_id: str):
+    """Use AI to summarize raw meeting notes into structured minutes."""
+    from ai_service import summarize_meeting_notes
+    
+    meeting = await db["meetings"].find_one({"_id": ObjectId(meeting_id)})
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    
+    raw_notes = meeting.get("minutes", "")
+    if not raw_notes:
+        raise HTTPException(status_code=400, detail="No meeting notes to summarize")
+    
+    meeting_context = {
+        "title": meeting.get("title", ""),
+        "date": meeting.get("date", ""),
+        "attendees": meeting.get("attendees", []),
+        "agenda": meeting.get("agenda", ""),
+    }
+    
+    summary = await summarize_meeting_notes(raw_notes, meeting_context)
+    
+    # Save AI summary
+    await db["meetings"].update_one(
+        {"_id": ObjectId(meeting_id)},
+        {"$set": {"ai_summary": summary, "status": "completed", "summary_generated_at": datetime.utcnow()}}
+    )
+    
+    # Auto-create action items from AI summary
+    ai_action_items = summary.get("action_items", [])
+    for item in ai_action_items:
+        action_doc = {
+            "meeting_id": meeting_id,
+            "title": item.get("title", item.get("action", "")),
+            "assignee": item.get("assignee", item.get("owner", "")),
+            "due_date": item.get("due_date", None),
+            "priority": item.get("priority", "medium"),
+            "status": "pending",
+            "source": "ai",
+            "created_at": datetime.utcnow()
+        }
+        await db["meeting_action_items"].insert_one(action_doc)
+    
+    return {"summary": summary, "action_items_created": len(ai_action_items)}
+
+
+# ================= MEETING ACTION ITEMS =================
+
+@app.post("/api/meetings/{meeting_id}/action-items")
+async def create_action_item(meeting_id: str, item: MeetingActionItemCreate):
+    doc = item.model_dump()
+    doc["meeting_id"] = meeting_id
+    doc["status"] = "pending"
+    doc["source"] = "manual"
+    doc["created_at"] = datetime.utcnow()
+    result = await db["meeting_action_items"].insert_one(doc)
+    doc["_id"] = str(result.inserted_id)
+    return serialize_doc(doc)
+
+
+@app.get("/api/meetings/{meeting_id}/action-items")
+async def get_action_items(meeting_id: str):
+    cursor = db["meeting_action_items"].find({"meeting_id": meeting_id}).sort("created_at", 1)
+    items = []
+    async for doc in cursor:
+        items.append(serialize_doc(doc))
+    return items
+
+
+@app.put("/api/meetings/{meeting_id}/action-items/{item_id}")
+async def update_action_item(meeting_id: str, item_id: str, update: MeetingActionItemUpdate):
+    update_dict = {k: v for k, v in update.model_dump().items() if v is not None}
+    if update_dict:
+        await db["meeting_action_items"].update_one(
+            {"_id": ObjectId(item_id), "meeting_id": meeting_id},
+            {"$set": update_dict}
+        )
+    doc = await db["meeting_action_items"].find_one({"_id": ObjectId(item_id)})
+    return serialize_doc(doc)
+
+
+@app.delete("/api/meetings/{meeting_id}/action-items/{item_id}")
+async def delete_action_item(meeting_id: str, item_id: str):
+    await db["meeting_action_items"].delete_one({"_id": ObjectId(item_id), "meeting_id": meeting_id})
+    return {"status": "deleted"}
 
 
 if __name__ == "__main__":
