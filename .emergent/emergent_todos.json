@@ -1,0 +1,38 @@
+[
+  {
+    "content": "Phase 1: Setup environment (add LLM key, install deps)",
+    "status": "completed"
+  },
+  {
+    "content": "Phase 1: Build POC endpoints (AI coaching, expense parsing, memory, scoring)",
+    "status": "completed"
+  },
+  {
+    "content": "Phase 1: Test POC with Python test script",
+    "status": "completed"
+  },
+  {
+    "content": "Phase 1: Fix POC until all tests pass",
+    "status": "completed"
+  },
+  {
+    "content": "Phase 2: Get design guidelines from design agent",
+    "status": "in_progress"
+  },
+  {
+    "content": "Phase 2: Build full backend (all endpoints, models, AI integration)",
+    "status": "pending"
+  },
+  {
+    "content": "Phase 2: Build full frontend (dark dashboard, all screens)",
+    "status": "pending"
+  },
+  {
+    "content": "Phase 2: All user stories covered in Development and testing",
+    "status": "pending"
+  },
+  {
+    "content": "Phase 2: End to End Testing using Testing Agent",
+    "status": "pending"
+  }
+]
