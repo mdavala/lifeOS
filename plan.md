@@ -6,17 +6,19 @@
   - GPT expense parsing + categorization from pasted SMS/notifications
   - GPT daily coaching/briefs (morning, midday, evening)
   - Long-term behavioral memory storage + retrieval for personalized coaching
+  - **GPT meeting minutes summarization** (raw notes → structured minutes + action items)
 - Provide **gamified scoring**:
   - Health Score, Focus Score, Financial Discipline Score, Habit Consistency Score, and composite Life Score (0–100).
 - Support **manual entry + simulated auto-tracking** for demos and quick onboarding.
-- Add **Built-in Calendar + Meeting Manager** (manual entry) with:
-  - Meeting invites you can track (e.g., “Tue Mar 17, 2026 — 11:30 AM”)
-  - AI-powered meeting minutes summarization (raw notes → structured minutes)
-  - Meeting action items tracking (pending/done)
-  - Notifications/reminders for upcoming meetings
+- Provide a **Built-in Calendar + Meeting Manager** (manual entry) with:
+  - Trackable meeting invites (e.g., “Tue Mar 17, 2026 — 11:30 AM”)
+  - Meeting lifecycle management (scheduled → in_progress → completed/cancelled)
+  - AI-powered meeting minutes summarization
+  - Meeting action items tracking (pending/done) including **AI auto-creation** of action items
+  - In-app notifications/reminders for upcoming meetings
 - External calendar integrations (**Google/Outlook**) are deferred to a later phase.
 
-**Current status:** Core Life OS V1 is complete and functioning (dashboard, tracking, AI coach, memory, scoring, timelines). Next implementation focus is the **Calendar & Meeting Manager** feature set.
+**Current status:** Life OS **V1 + Calendar/Meetings V1** is complete and functioning (dashboard, tracking, AI coach, memory, scoring, timelines, calendar/meetings with AI minutes, reminders, and action items). Next focus is **Phase 4 external calendar integrations** and post-MVP hardening.
 
 ---
 
@@ -83,113 +85,140 @@
 
 ---
 
-### Phase 3 — Calendar & Meeting Manager (Built-in) 🚧 NEXT
+### Phase 3 — Calendar & Meeting Manager (Built-in) ✅ COMPLETE
 **Goal:** Add a built-in calendar/meeting system with AI meeting minutes, action items, and reminders—without external calendar integrations yet.
 
-#### 3A) Backend: Meetings, Minutes, Action Items, Reminders
-**New MongoDB collections**
+#### 3A) Backend: Meetings, Minutes, Action Items, Reminders ✅ COMPLETE
+**MongoDB collections used**
 - `meetings`
-- `meeting_minutes`
 - `meeting_action_items`
 
-**New/updated API endpoints**
+> Note: Meeting notes/minutes and AI summaries are stored on the `meetings` document (fields: `minutes`, `ai_summary`).
+
+**Implemented API endpoints**
 - Meetings CRUD
-  - `POST /api/meetings` — create meeting
+  - `POST /api/meetings` — create meeting *(REST polish applied: returns 201)*
   - `GET /api/meetings` — list meetings (default recent/upcoming)
-  - `GET /api/meetings/{id}` — meeting detail
-  - `PUT /api/meetings/{id}` — update meeting
-  - `DELETE /api/meetings/{id}` — delete meeting
+  - `GET /api/meetings/{id}` — meeting detail (includes action items)
+  - `PUT /api/meetings/{id}` — update meeting (including status)
+  - `DELETE /api/meetings/{id}` — delete meeting (+ cascade delete action items)
 - Meeting queries
   - `GET /api/meetings/today` — today’s meetings
-  - `GET /api/meetings/upcoming` — upcoming meetings (e.g., next 7 days)
+  - `GET /api/meetings/upcoming` — upcoming meetings (default next 7 days)
   - `GET /api/meetings/range?start=YYYY-MM-DD&end=YYYY-MM-DD` — date range view
 - Minutes + AI summarization
   - `POST /api/meetings/{id}/minutes` — store raw meeting notes
   - `POST /api/meetings/{id}/minutes/summarize` — GPT summarizes into:
+    - executive summary
     - key points
     - decisions
     - risks/blockers
     - action items (structured)
+  - **Auto-creation of action items** from AI summary into `meeting_action_items`
 - Action item tracking
-  - `POST /api/meetings/{id}/action-items` — create action items (manual or from AI)
+  - `POST /api/meetings/{id}/action-items` — create action item (manual)
   - `GET /api/meetings/{id}/action-items` — list
-  - `PUT /api/meetings/{id}/action-items/{action_item_id}` — update (status/owner/due)
+  - `PUT /api/meetings/{id}/action-items/{action_item_id}` — update (status/owner/due/priority)
+  - `DELETE /api/meetings/{id}/action-items/{action_item_id}` — delete
 - Reminders
-  - `GET /api/meetings/reminders?window_minutes=30` — meetings needing reminders soon
+  - `GET /api/meetings/reminders?window_minutes=30` — meetings starting within next N minutes with `reminder_sent != true`
+  - `POST /api/meetings/reminders/{meeting_id}/ack` — acknowledge reminder (sets `reminder_sent=true`)
 
-**Reminder logic (MVP)**
-- Server returns meetings starting within the next N minutes that haven’t been reminded yet.
-- Store reminder state on meeting document (e.g., `reminder_sent_at`) to avoid duplicates.
+**Reminder logic (MVP) — Implemented**
+- Server returns meetings starting within the next N minutes that haven’t been reminded.
+- Stores reminder state on meeting document: `reminder_sent`.
 
-#### 3B) Frontend: Calendar UX + Meeting Detail + Notifications
-**New navigation item + page**
-- Add “Calendar” to left rail and mobile navigation.
+#### 3B) Frontend: Calendar UX + Meeting Detail + Notifications ✅ COMPLETE
+**Navigation updates**
+- Added “Calendar” to left rail navigation.
 
-**New Calendar page**
-- Views:
-  - Today list (time-ordered)
-  - Week list (by day)
-  - Range picker (optional) using existing components
-- Create meeting form:
-  - title, date, time, duration, location, attendees
-  - description/agenda
+**Calendar page**
+- Week view (Mon–Sun) with:
+  - next/prev week navigation
+  - “This Week” quick jump
+  - meeting chips rendered in date cells
+- “All Meetings” list
+  - shows date/time/location
+  - status badge
+  - AI summary indicator
+  - delete meeting control
+- Create meeting form
+  - title, date, time, duration
+  - location, attendees (comma-separated)
+  - type selection (general, standup, 1-on-1, review, workshop)
+  - agenda
 
-**Meeting detail modal/page**
-- Meeting header: time, location, attendees
-- Notes input: paste raw meeting notes
-- “Summarize with AI” button
-- Display AI minutes sections + extracted action items
-- Action items list with checkbox toggle (pending/done)
+**Meeting detail view**
+- Header shows: title, status, type, date/time, duration
+- Meeting info: location, attendees, agenda
+- Notes panel:
+  - raw notes textarea
+  - Save Notes
+  - AI Summarize
+- AI Summary panel renders:
+  - executive summary
+  - key points
+  - decisions
+  - risks/blockers
+  - next steps
+- Action items:
+  - add manual action item
+  - AI-created action items labeled as AI
+  - toggle done/pending
+  - delete items
 
-**Notifications/reminders (in-app)**
-- Poll `GET /api/meetings/reminders` on an interval (e.g., every 60s) while app is open.
-- Use Sonner toasts for “Meeting starts in 30 minutes” + deep link to meeting detail.
-- Dashboard widget: “Upcoming Meetings” (next 1–3) with start time.
+**Notifications/reminders (in-app) — Implemented**
+- Polls `GET /api/meetings/reminders` every **60 seconds** while the app is open.
+- Uses Sonner toast notifications for meeting reminders.
 
-#### 3C) Meeting Data → Long-term Memory (Optional enhancement)
-- Convert recurring meeting patterns into memory:
-  - “Back-to-back meeting days correlate with low hydration”
-  - “High meeting load correlates with overspending”
-- (Later) Use meeting load as a feature in coaching prompts.
+**Dashboard integration — Implemented**
+- `GET /api/dashboard` now includes `upcoming_meetings` (next 3 days, scheduled/in_progress).
+- Dashboard UI includes an “Upcoming Meetings” widget (shows next items + link to Calendar).
 
-#### 3D) Testing for Calendar Feature
-- Backend tests:
-  - Create meeting → list today/upcoming → range query
-  - Add minutes → summarize → action items created
-  - Reminders endpoint returns correct meetings in window
-- Frontend tests:
-  - Calendar navigation
-  - Meeting create/edit
-  - AI summarize flow
-  - Toast reminder appears for upcoming meeting
+#### 3C) Verification: Example meeting requirement ✅ COMPLETE
+- The user’s example meeting (**Tue Mar 17, 2026 — 11:30 AM**) is fully trackable.
+- AI summarization works and can auto-create action items.
 
-**User stories (Phase 3)**
-1. As a user, I can add a meeting with title, date, time, duration, location, and attendees.
-2. As a user, I can see my meetings for today and upcoming week in a calendar-like view.
-3. As a user, I can add raw meeting notes and have AI summarize them into key points, decisions, and action items.
-4. As a user, I can track action items from meetings with status (pending/done).
-5. As a user, I get reminded about upcoming meetings on the dashboard.
-6. As a user, I can see my Tuesday Mar 17 11:30 AM meeting tracked in the system.
+#### 3D) Testing for Calendar Feature ✅ COMPLETE
+- Testing agent report:
+  - Backend: **85.7%** (6/7 API tests passed)
+    - Only noted discrepancy: `POST /api/meetings` returned 200 vs 201 (minor REST status mismatch). **Fixed** by setting `status_code=201`.
+  - Frontend: **100%** (all Calendar UX + AI minutes + action items flows verified)
+
+**User stories (Phase 3)**: All covered.
 
 ---
 
-### Phase 4 — External Calendar Integrations (Google/Outlook) ⏳ LATER
+### Phase 4 — External Calendar Integrations (Google/Outlook) ⏳ LATER / NEXT
 **Goal:** Sync meetings with Google Calendar and Outlook, once credentials and OAuth are set up.
 
 **Planned scope**
 - Google Calendar OAuth + event sync
+  - Read-only sync first, optional two-way sync later
+  - Map Google event IDs → internal meeting IDs
 - Outlook/Microsoft Graph OAuth + event sync
-- Conflict resolution + mapping external event IDs to internal meetings
-- Optional: two-way sync or read-only mode
+  - Read-only sync first, optional two-way sync later
+  - Map Outlook event IDs → internal meeting IDs
+- Conflict resolution strategies
+  - Source-of-truth modes: “External wins” vs “Life.OS wins”
+  - De-duplication and update reconciliation
+- Optional: CalDAV support for Apple Calendar (later, more complex)
 
 ---
 
 ## 3) Next Actions
-1. Implement Phase 3A backend: `meetings`, `minutes`, `action items`, `reminders` endpoints + Mongo indexes.
-2. Implement Phase 3B frontend: Calendar page + meeting detail + AI minutes summarization UI.
-3. Add reminder polling + toast notifications + dashboard “Upcoming Meetings” widget.
-4. Add tests and run testing agent again focusing on new meeting flows.
-5. After stable: plan Phase 4 Google/Outlook integrations (OAuth + API credentials).
+1. **Hardening / reliability**
+   - Add retries/timeouts and graceful fallbacks for AI summarization and expense parsing.
+   - Add idempotency or dedupe for AI-generated action items (avoid duplicates if summarize clicked twice).
+2. **Meeting reminders improvements**
+   - Add per-meeting configurable reminder offsets (e.g., 5/10/30 min).
+   - Add “Snooze” option in reminder toast.
+3. **Meeting ↔ Personal OS integration**
+   - Feed meeting load (count + total minutes) into Focus/Health coaching prompts.
+   - Detect patterns such as “hydration dips on meeting-heavy days” into long-term memory.
+4. **Phase 4 kickoff**
+   - Gather OAuth credentials requirements (Google Cloud + Azure AD).
+   - Implement Google/Outlook read-only sync.
 
 ---
 
@@ -197,9 +226,11 @@
 - Phase 1: POC reproducibly demonstrates expense parsing, memory upsert/retrieve, coaching, and scoring. ✅ Met
 - Phase 2: User can log data, parse expenses, generate briefs, see scores, and view learned patterns. ✅ Met
 - Phase 3 (Calendar):
-  - User can create meetings and view them by today/upcoming/range.
-  - User can paste meeting notes and get AI-generated structured minutes.
-  - Action items are created/tracked per meeting.
-  - In-app reminders notify the user of meetings starting soon.
+  - User can create meetings and view them by today/upcoming/range/week view. ✅ Met
+  - User can paste meeting notes and get AI-generated structured minutes. ✅ Met
+  - Action items are created/tracked per meeting (manual + AI-created). ✅ Met
+  - In-app reminders notify the user of meetings starting soon. ✅ Met
+  - Dashboard shows upcoming meetings widget and Calendar navigation. ✅ Met
 - Phase 4 (Integrations, later):
   - User can connect Google/Outlook and sync invites into the built-in meeting manager.
+  - Optional: Apple Calendar interoperability via CalDAV.

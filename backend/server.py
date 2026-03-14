@@ -871,7 +871,7 @@ async def simulate_week_data():
 
 # ================= MEETINGS ENDPOINTS =================
 
-@app.post("/api/meetings")
+@app.post("/api/meetings", status_code=201)
 async def create_meeting(meeting: MeetingCreate):
     doc = meeting.model_dump()
     doc["status"] = "scheduled"
